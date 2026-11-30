@@ -635,7 +635,7 @@ app.post('/api/ai', async (req, res) => {
     return fail(res, 503, '服务端未配置 AI_API_KEY');
   }
   const history = Array.isArray(req.body.history) ? req.body.history.slice(-12) : [];
-  const messages = [{ role: 'system', content: AI_SYSTEM + (weatherFact ? '\n' + weatherFact : '') }];
+  const messages = [{ role: 'system', content: AI_SYSTEM }];
   history.forEach((h) => {
     if (!h || !h.content) return;
     messages.push({ role: h.role === 'assistant' ? 'assistant' : 'user', content: String(h.content).slice(0, 300) });
