@@ -171,6 +171,23 @@ const state = {
   social: { requests: [], friends: [] }
 };
 
+/* 服务端滑动窗口限流：每个用户 60 秒最多 8 条，防刷屏
+ * 计数按 uid 存在内存里（重启清零，多实例各算各的——课设规模下的已知取舍）。
+ * 与前端 Rate 保持一致，但以服务端为准：前端绕过不了。 */
+const RATE_WINDOW_MS = 60 * 1000;
+const RATE_MAX = 8;
+const rateBuckets = new Map(); // uid -> number[](毫秒时间戳)
+function rateCheckServer(uid) {
+  const now = Date.now();
+  const arr = (rateBuckets.get(uid) || []).filter((t) => now - t < RATE_WINDOW_MS);
+  if (arr.length >= RATE_MAX) {
+    return { ok: false, wait: Math.ceil((RATE_WINDOW_MS - (now - arr[0])) / 1000) };
+  }
+  arr.push(now);
+  rateBuckets.set(uid, arr);
+  return { ok: true };
+}
+
 let driver = null;
 
 function pairMatch(f, a, b) {
@@ -288,6 +305,7 @@ app.get('/api/health', (req, res) => {
     collection: COLLECTION,
     users: Object.keys(state.users).length,
     messages: state.messages.length,
+    rate: { windowMs: RATE_WINDOW_MS, max: RATE_MAX },
     uptime: Math.round(process.uptime())
   });
 });
@@ -366,6 +384,12 @@ app.post('/api/messages', async (req, res) => {
     if (!me && kind === 'user') return fail(res, 401, '登录状态已失效，请重新登录');
     if (!b.content && !b.image && !b.file && !b.audio && !b.sticker) {
       return fail(res, 400, '消息内容为空');
+    }
+
+    // 服务端限流：只对真人用户消息计数，AI/系统消息不计入，避免自动回复触发限流
+    if (kind === 'user' && me) {
+      const rl = rateCheckServer(me);
+      if (!rl.ok) return fail(res, 429, '发送太频繁，请 ' + rl.wait + ' 秒后再试（60 秒最多 ' + RATE_MAX + ' 条）');
     }
 
     const ownerUid = kind === 'user' ? me : str(b.ownerUid, 32).toLowerCase();

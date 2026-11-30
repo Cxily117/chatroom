@@ -3016,10 +3016,17 @@ function send(text, kind, image, extra){
   if(!state.me){ return Promise.reject(new Error('请先登录')); }
   var r=Rate.check(state.me.id);
   if(!r.ok){
-    $('tip').textContent='发送太频繁啦，请 '+r.wait+' 秒后再试（60 秒内最多 '+CFG.rateMax+' 条）';
-    return Promise.resolve(false);
+    // 后端 API 模式：前端只提示、不拦截，让请求真正发到服务端触发 429——
+    // 这样「网络」抓包面板能抓到红色的 429，答辩时可用真实报文讲解服务端限流。
+    // 本地 / 云端直连模式没有后端限流，仍由前端拦截兜底。
+    if(Store.mode!=='api'){
+      $('tip').textContent='发送太频繁啦，请 '+r.wait+' 秒后再试（60 秒内最多 '+CFG.rateMax+' 条）';
+      return Promise.resolve(false);
+    }
+    $('tip').textContent='请求将发往服务端校验限流…';
+  }else{
+    $('tip').textContent='';
   }
-  $('tip').textContent='';
   var msg = {
     mid:uid(), ownerId:state.me.id, ownerUid:state.me.uid, ownerName:state.me.nickname,
     content:text, kind:kind||'user', createdAt:nowISO()
