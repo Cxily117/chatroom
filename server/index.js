@@ -622,17 +622,16 @@ app.post('/api/ai', async (req, res) => {
   const question = String((req.body && req.body.question) || '').trim();
   if (!question) return fail(res, 400, '问题为空');
   const isWeather = /天气|气温|温度|下雨|下雪|晴朗|阴天|热不热|冷不冷|几度/.test(question);
-  let weather = null, weatherFact = '', weatherAnswer = '';
   if (isWeather) {
-    weather = await lookupWeather(question);
+    const weather = await lookupWeather(question);
     if (weather) {
-      weatherAnswer = weather.city + '现在 ' + weather.temp + '°C，' + weather.desc
+      // 天气是实时数据：直接原样返回接口真实值，绝不让大模型二次加工（避免幻觉编造温度）
+      const weatherAnswer = weather.city + '现在 ' + weather.temp + '°C，' + weather.desc
         + '，湿度 ' + weather.humidity + '%，风速 ' + weather.wind + 'km/h。（数据来自实时天气接口）';
-      weatherFact = '【实时天气数据，务必据此回答，不得编造或说查不到】' + weatherAnswer;
+      return ok(res, { answer: weatherAnswer });
     }
   }
   if (!AI_KEY) {
-    if (weatherAnswer) return ok(res, { answer: weatherAnswer });
     return fail(res, 503, '服务端未配置 AI_API_KEY');
   }
   const history = Array.isArray(req.body.history) ? req.body.history.slice(-12) : [];
@@ -660,7 +659,6 @@ app.post('/api/ai', async (req, res) => {
     if (!answer) throw new Error('模型返回空答案：' + JSON.stringify(data).slice(0, 160));
     ok(res, { answer: String(answer).trim() });
   } catch (e) {
-    if (weatherAnswer) return ok(res, { answer: weatherAnswer });
     fail(res, 502, '免费模型调用失败：' + ((e && e.message) || '未知错误'));
   } finally {
     clearTimeout(timer);
