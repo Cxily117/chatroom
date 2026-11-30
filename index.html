@@ -2660,7 +2660,7 @@ function dbSocialHTML(cloud){
 }
 function renderDb(list){
   var box=$('msgs'), cloud=Store.mode==='cloud', tab=state.dbTab||'messages';
-  var src=cloud?'腾讯云云数据库集合「'+CFG.collection+'」':'浏览器本地存储（'+dbBackendName()+'）';
+  var src=cloud?'腾讯云云数据库集合「'+CFG.collection+'」':(Store.mode==='api'?'后端 API（Express）· 云数据库集合「'+CFG.collection+'」':'浏览器本地存储（'+dbBackendName()+'）');
   var tabs='<div class="db-tabs">'
     +'<button class="db-tab'+(tab==='messages'?' active':'')+'" data-dbtab="messages">① 消息表</button>'
     +'<button class="db-tab'+(tab==='users'?' active':'')+'" data-dbtab="users">② 账号表（登录/注册）</button>'
