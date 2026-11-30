@@ -556,12 +556,87 @@ const AI_SYSTEM = '你是「小星」，星火聊天室（计算机网络课程�
   + 'owner_id 归属隔离；60 秒 8 条滑动窗口限流。'
   + '回答紧扣这个项目，控制在 3 句话以内，不要输出 markdown 标题。';
 
+/* 实时天气：open-meteo 免注册免 key，失败返回 null 由上层降级。
+   内置常见城市坐标表，命中即用；否则用 geocoding 把城市名转坐标。 */
+const WEATHER_CITIES = {
+  '广州':[23.11667,113.25],'北京':[39.9042,116.4074],'上海':[31.2304,121.4737],
+  '深圳':[22.5431,114.0579],'杭州':[30.2741,120.1551],'成都':[30.5728,104.0668],
+  '武汉':[30.5928,114.3055],'西安':[34.3416,108.9398],'南京':[32.0603,118.7969],
+  '重庆':[29.5630,106.5516],'天津':[39.3434,117.3616],'长沙':[28.2282,112.9388],
+  '厦门':[24.4798,118.0894],'苏州':[31.2989,120.5853],'郑州':[34.7466,113.6254],
+  '青岛':[36.0671,120.3826],'大连':[38.9140,121.6147],'沈阳':[41.8057,123.4315],
+  '昆明':[25.0389,102.7183],'合肥':[31.8206,117.2272],'济南':[36.6512,117.1201],
+  '福州':[26.0745,119.2965],'南昌':[28.6820,115.8579],'贵阳':[26.6470,106.6302],
+  '南宁':[22.8170,108.3665],'海口':[20.0442,110.1999],'哈尔滨':[45.8038,126.5349],
+  '长春':[43.8171,125.3235],'石家庄':[38.0428,114.5149],'太原':[37.8706,112.5489],
+  '兰州':[36.0611,103.8343],'乌鲁木齐':[43.8256,87.6168],'拉萨':[29.6520,91.1721],
+  '香港':[22.3193,114.1694],'台北':[25.0330,121.5654],'珠海':[22.2707,113.5767],
+  '东莞':[23.0207,113.7518],'佛山':[23.0218,113.1214],'宁波':[29.8683,121.5440]
+};
+const WMO_DESC = {0:'晴',1:'大部晴朗',2:'局部多云',3:'阴',45:'有雾',48:'雾凇',
+  51:'小毛毛雨',53:'毛毛雨',55:'较大毛毛雨',61:'小雨',63:'中雨',65:'大雨',
+  71:'小雪',73:'中雪',75:'大雪',80:'小阵雨',81:'阵雨',82:'强阵雨',95:'雷阵雨',
+  96:'雷阵雨伴冰雹',99:'强雷阵雨伴冰雹'};
+function fetchTimeout(url, ms) {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), ms || 8000);
+  return fetch(url, { signal: ctrl.signal }).then(
+    (r) => { clearTimeout(t); return r; },
+    (e) => { clearTimeout(t); throw e; }
+  );
+}
+function detectWeatherCity(q) {
+  const s = String(q || '');
+  let hit = null;
+  Object.keys(WEATHER_CITIES).forEach((c) => { if (!hit && s.indexOf(c) >= 0) hit = c; });
+  if (hit) return { name: hit, coord: WEATHER_CITIES[hit] };
+  const m = s.match(/([\u4e00-\u9fa5]{2,6})(?:今天|现在|的)?(?:天气|气温|温度|下雨)/);
+  if (m && m[1] && !/(今天|现在|请问|帮我|一下|这个|那个|这里|那里)/.test(m[1])) return { name: m[1], coord: null };
+  return { name: '广州', coord: WEATHER_CITIES['广州'] };
+}
+async function lookupWeather(question) {
+  try {
+    const info = detectWeatherCity(question);
+    let lat, lon;
+    if (info.coord) { lat = info.coord[0]; lon = info.coord[1]; }
+    else {
+      const gu = 'https://geocoding-api.open-meteo.com/v1/search?name=' + encodeURIComponent(info.name) + '&count=1&language=zh&format=json';
+      const gd = await (await fetchTimeout(gu)).json();
+      if (!gd.results || !gd.results.length) return null;
+      lat = gd.results[0].latitude; lon = gd.results[0].longitude; info.name = gd.results[0].name;
+    }
+    const wu = 'https://api.open-meteo.com/v1/forecast?latitude=' + lat + '&longitude=' + lon
+      + '&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m&timezone=Asia%2FShanghai';
+    const wd = await (await fetchTimeout(wu)).json();
+    const c = wd.current;
+    if (!c || typeof c.temperature_2m !== 'number') return null;
+    return {
+      city: info.name, temp: c.temperature_2m,
+      desc: WMO_DESC[c.weather_code] || ('天气码' + c.weather_code),
+      humidity: c.relative_humidity_2m, wind: c.wind_speed_10m, time: c.time
+    };
+  } catch (e) { console.warn('[weather] 查询失败：', e && e.message); return null; }
+}
+
 app.post('/api/ai', async (req, res) => {
-  if (!AI_KEY) return fail(res, 503, '服务端未配置 AI_API_KEY');
   const question = String((req.body && req.body.question) || '').trim();
   if (!question) return fail(res, 400, '问题为空');
+  const isWeather = /天气|气温|温度|下雨|下雪|晴朗|阴天|热不热|冷不冷|几度/.test(question);
+  let weather = null, weatherFact = '', weatherAnswer = '';
+  if (isWeather) {
+    weather = await lookupWeather(question);
+    if (weather) {
+      weatherAnswer = weather.city + '现在 ' + weather.temp + '°C，' + weather.desc
+        + '，湿度 ' + weather.humidity + '%，风速 ' + weather.wind + 'km/h。（数据来自实时天气接口）';
+      weatherFact = '【实时天气数据，务必据此回答，不得编造或说查不到】' + weatherAnswer;
+    }
+  }
+  if (!AI_KEY) {
+    if (weatherAnswer) return ok(res, { answer: weatherAnswer });
+    return fail(res, 503, '服务端未配置 AI_API_KEY');
+  }
   const history = Array.isArray(req.body.history) ? req.body.history.slice(-12) : [];
-  const messages = [{ role: 'system', content: AI_SYSTEM }];
+  const messages = [{ role: 'system', content: AI_SYSTEM + (weatherFact ? '\n' + weatherFact : '') }];
   history.forEach((h) => {
     if (!h || !h.content) return;
     messages.push({ role: h.role === 'assistant' ? 'assistant' : 'user', content: String(h.content).slice(0, 300) });
@@ -585,6 +660,7 @@ app.post('/api/ai', async (req, res) => {
     if (!answer) throw new Error('模型返回空答案：' + JSON.stringify(data).slice(0, 160));
     ok(res, { answer: String(answer).trim() });
   } catch (e) {
+    if (weatherAnswer) return ok(res, { answer: weatherAnswer });
     fail(res, 502, '免费模型调用失败：' + ((e && e.message) || '未知错误'));
   } finally {
     clearTimeout(timer);
